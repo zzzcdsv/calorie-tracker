@@ -161,19 +161,28 @@ function offToFood(p) {
     unit, per100, servings,
   };
 }
-async function offFetch(url) {
-  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000);
+async function offFetch(url, ms = 15000) {
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
   try {
-    const r = await fetch(url, { signal: ctl.signal, headers: { Accept: 'application/json' } });
+    const r = await fetch(url, { signal: ctl.signal });
     if (!r.ok && r.status !== 404) throw new Error('HTTP ' + r.status);
     return await r.json();
   } finally { clearTimeout(tm); }
 }
+// 查条码：同时问两个地方（新搜索服务很快；老商品接口有时会很慢甚至卡住），谁先给出结果用谁
 async function offBarcode(code) {
-  const j = await offFetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(code) + '.json?fields=' + OFF_FIELDS);
-  if (!j || j.status !== 1 || !j.product) return { notFound: true };
-  const f = offToFood(Object.assign({ code }, j.product));
-  return f ? { food: f } : { noNutrition: true, name: j.product.product_name };
+  const codes = [code]; if (code.length === 12) codes.push('0' + code); if (code.length === 13 && code[0] === '0') codes.push(code.slice(1));
+  const toRes = p => { const f = offToFood(Object.assign({}, p, { code })); return f ? { food: f } : { noNutrition: true, name: p.product_name }; };
+  const viaSearch = offFetch('https://search.openfoodfacts.org/search?page_size=3&fields=' + OFF_FIELDS + '&q=' + encodeURIComponent(codes.map(c => 'code:' + c).join(' OR ')), 10000)
+    .then(j => (j.hits || []).find(h => codes.includes(String(h.code))) || null).catch(() => undefined);
+  const viaApi = offFetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(code) + '.json?fields=' + OFF_FIELDS, 12000)
+    .then(j => (j && j.status === 1 && j.product) ? j.product : null).catch(() => undefined);
+  const first = await Promise.race([viaSearch.then(x => x ? x : viaApi), viaApi.then(x => x ? x : viaSearch)]);
+  if (first) return toRes(first);
+  const [a, b] = await Promise.all([viaSearch, viaApi]);
+  if (a) return toRes(a); if (b) return toRes(b);
+  if (a === undefined && b === undefined) throw new Error('network');
+  return { notFound: true };
 }
 async function offSearch(q) {
   // 旧的 search.pl 已经要求登录，改用 Open Food Facts 新的搜索服务
