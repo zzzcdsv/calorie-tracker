@@ -152,3 +152,34 @@ label.f>span{display:block;font-size:13px;color:var(--sub);margin-bottom:4px}
 .legend{display:flex;gap:14px;font-size:12.5px;color:var(--sub);margin-top:4px}
 .legend i{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:4px}
 .foot{font-size:12.5px;color:var(--sub);text-align:center;margin:18px 0 0}
+
+/* round 2 */
+.toast{display:flex;align-items:center;gap:12px}
+.toast .undo{border:0;background:none;color:#7fe0b2;font-weight:700;padding:4px 2px;font-size:14px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.btns.three .btn{padding:10px 6px;font-size:15px}
+button.extra{border:0;background:none;padding:0;width:100%;text-align:left;cursor:pointer;align-items:center}
+button.extra .more{margin-left:auto;color:var(--brand);font-weight:600}
+.copyday{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;border:1.5px dashed var(--brand);background:var(--soft);color:var(--brand);text-align:left;cursor:pointer}
+.cups{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
+.cup{width:22px;height:28px;border:2px solid #7cb7e0;border-top-width:0;border-radius:0 0 6px 6px;position:relative;overflow:hidden}
+.cup.on{background:linear-gradient(#7cb7e0,#3b82c4)}
+.split{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:6px 0}
+.split i{display:block;min-width:0}
+.nrow{padding:8px 0;border-bottom:1px solid var(--line)}
+.nrow .bar{margin:5px 0 3px}
+header.top .seg button{min-height:36px;padding:6px 12px}
+.item{cursor:pointer}
+.item:active,.fi:active{background:var(--soft)}
+.ring circle:last-of-type{transition:stroke-dasharray .5s ease}
+@media (prefers-reduced-motion:reduce){.ring circle{transition:none}}
+.wform{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.5fr) auto;gap:8px;align-items:end}
+.wform label{display:flex;flex-direction:column;gap:2px}
+.wform input[type=date]{padding:10px 6px;min-width:0;width:100%;font-size:15px}
+.tip{position:relative;padding-right:46px;border-left:4px solid var(--accent)}
+.tip b{display:block;margin-bottom:2px}
+.tip .iconbtn{position:absolute;top:6px;right:4px;width:38px;height:38px;font-size:16px;color:var(--sub)}
+.slide-l{animation:sl .22s ease-out}.slide-r{animation:sr .22s ease-out}
+@keyframes sl{from{transform:translateX(24px);opacity:.5}}@keyframes sr{from{transform:translateX(-24px);opacity:.5}}
+@media (prefers-reduced-motion:reduce){.slide-l,.slide-r{animation:none}}

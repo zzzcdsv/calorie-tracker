@@ -38,11 +38,13 @@ function niceDate(k) {
   return [md, d.getFullYear() + '年 ' + WD[d.getDay()]];
 }
 let toastT;
-function toast(msg) {
+function toast(msg, undo) {
   let el = $('.toast');
-  if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.appendChild(el); }
-  el.textContent = msg; el.classList.remove('hidden');
-  clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 2200);
+  if (!el) { el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = esc(msg) + (undo ? ' <button class="undo">撤销</button>' : '');
+  if (undo) $('.undo', el).onclick = () => { undo(); el.classList.add('hidden'); };
+  el.classList.remove('hidden');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), undo ? 4500 : 2200);
 }
 
 /* ========== 计算 ========== */
@@ -79,7 +81,9 @@ function currentWeight() { return trendAt(todayKey()) || (S.profile && S.profile
 function calc(p = S.profile, w = currentWeight()) {
   const age = ageOf(p), h = p.height, male = p.sex === 'm';
   const bmr = 10 * w + 6.25 * h - 5 * age + (male ? 5 : -161);
-  const tdee = bmr * p.activity;
+  const tdeeFormula = bmr * p.activity;
+  const factor = p.tdeeFactor || 1;
+  const tdee = tdeeFormula * factor;
   let rate = p.rate;
   const reached = p.goalWeight && rate > 0 && w <= p.goalWeight;
   if (reached) rate = 0;
@@ -103,7 +107,7 @@ function calc(p = S.profile, w = currentWeight()) {
   const protein = (p.proteinPerKg || 1.8) * w;
   const fat = budget * (p.fatPct || 25) / 100 / 9;
   const carbs = Math.max(0, (budget - protein * 4 - fat * 9) / 4);
-  return { age, w, bmr, tdee, rate, deficitWanted, deficit, budget, weekly, protein, fat, carbs, fiber: 30, warns, floor };
+  return { age, w, bmr, tdeeFormula, factor, tdee, rate, deficitWanted, deficit, budget, weekly, protein, fat, carbs, fiber: 30, warns, floor };
 }
 
 /* ========== 食物与营养 ========== */
@@ -196,16 +200,16 @@ function render() {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   if (!S.profile) { $('nav.tabs').classList.add('hidden'); return renderSetup(); }
   $('nav.tabs').classList.remove('hidden');
-  ({ today: renderToday, weight: renderWeight, foods: renderFoods, me: renderMe })[view]();
+  ({ today: renderToday, report: renderReport, weight: renderWeight, foods: renderFoods, me: renderMe })[view]();
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { view = b.dataset.v; if (view === 'today') curDay = todayKey(); render(); });
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { const tt = $('.toast'); if (tt) tt.classList.add('hidden'); view = b.dataset.v; if (view === 'today') curDay = todayKey(); render(); });
 
 /* ---------- 今天 ---------- */
 function ring(pct, over) {
   const R = 64, C = 2 * Math.PI * R, p = Math.max(0, Math.min(1, pct));
   return `<svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--line)" stroke-width="13"/>
-  <circle cx="75" cy="75" r="${R}" fill="none" stroke="${over ? 'var(--danger)' : 'var(--brand)'}" stroke-width="13" stroke-linecap="round" stroke-dasharray="${C * p} ${C}"/></svg>`;
+  ${p > 0.005 ? `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${over ? 'var(--danger)' : 'var(--brand)'}" stroke-width="13" stroke-linecap="round" stroke-dasharray="${C * p} ${C}"/>` : ''}</svg>`;
 }
 function macroBar(name, val, goal, color) {
   const pct = goal ? Math.min(100, val / goal * 100) : 0;
@@ -224,6 +228,7 @@ function renderToday() {
     <div class="d" id="pickD">${dn}<small>${ds}</small></div>
     <button class="iconbtn" id="nextD" aria-label="后一天">›</button></div>
     <input type="date" id="dateInp" class="hidden" value="${k}"></header>
+  ${k === todayKey() ? tipsHTML() : ''}
   <div class="card">
     <div class="summary">
       <div class="ring ${over ? 'over' : ''}">${ring(T.n.kcal / Math.max(1, c.budget + T.ex), over)}
@@ -240,15 +245,16 @@ function renderToday() {
       ${macroBar('碳水', T.n.carbs, c.carbs, 'var(--c)')}
       ${macroBar('脂肪', T.n.fat, c.fat, 'var(--f)')}
     </div>
-    <div class="extra"><span>纤维 <b class="num">${r0(T.n.fiber)}</b>/30 g</span><span>糖 <b class="num">${r0(T.n.sugar)}</b> g</span><span>盐 <b class="num">${r1(T.n.salt)}</b> g</span></div>
+    <button class="extra" id="moreNut"><span>纤维 <b class="num">${r0(T.n.fiber)}</b>/30 g</span><span>糖 <b class="num">${r0(T.n.sugar)}</b> g</span><span>盐 <b class="num">${r1(T.n.salt)}</b>/6 g</span><span class="more">全部营养 ›</span></button>
   </div>
+  ${!d.items.length && yd.items.length ? `<button class="card copyday" id="copyDay"><b>复制${k === todayKey() ? '昨天' : '前一天'}的全部饮食</b><span class="muted small">${yd.items.length} 样 · ${r0(sumN(yd.items.map(itemNut)).kcal)} 千卡</span></button>` : ''}
   ${mealOrder.map(m => {
     const its = d.items.filter(i => i.meal === m);
     const kc = its.reduce((s, i) => s + itemNut(i).kcal, 0);
     const yIts = yd.items.filter(i => i.meal === m);
     return `<div class="card meal"><h2>${t('meals.' + m)}<span class="k num">${its.length ? r0(kc) + ' 千卡' : ''}</span>
       ${its.length ? `<button class="iconbtn" data-mealmenu="${m}" aria-label="更多">⋯</button>` : ''}</h2>
-      ${its.length ? `<div class="items">${its.map(i => `<div class="item" data-it="${i.id}"><div class="nm"><div>${esc(i.name)}</div><small class="num">${r0(i.g)} ${i.unit || 'g'} · 蛋白 ${r0(itemNut(i).protein)}g</small></div><div class="kc num">${r0(itemNut(i).kcal)}</div></div>`).join('')}</div>` : ''}
+      ${its.length ? `<div class="items">${its.map(i => `<div class="item" data-it="${i.id}"><div class="nm"><div>${esc(i.name)}</div><small class="num">${i.quick ? '快速添加' : r0(i.g) + ' ' + (i.unit || 'g')} · 蛋白 ${r0(itemNut(i).protein)}g</small></div><div class="kc num">${r0(itemNut(i).kcal)}</div></div>`).join('')}</div>` : ''}
       <div class="mealbtns"><button class="chip add" data-add="${m}">＋ 添加</button><button class="chip" data-scan="${m}">扫条码</button>
       ${!its.length && yIts.length ? `<button class="chip" data-copy="${m}">复制${k === todayKey() ? '昨天' : '前一天'}的</button>` : ''}</div></div>`;
   }).join('')}
@@ -257,7 +263,9 @@ function renderToday() {
     <div class="mealbtns"><button class="chip add" id="addEx">＋ 添加运动</button></div>
     ${T.exRaw ? `<div class="muted small" style="margin-top:8px">运动消耗按 ${r0(T.back * 100)}% 加回剩余热量，可在"我的"里修改。</div>` : ''}
   </div>
+  ${waterCard(k)}
   ${c.warns.length ? `<div class="warn">${c.warns.map(esc).join('<br>')}</div>` : ''}`;
+  bindTips();
   $('#prevD').onclick = () => { curDay = addDays(curDay, -1); render(); };
   $('#nextD').onclick = () => { curDay = addDays(curDay, 1); render(); };
   $('#pickD').onclick = () => { const i = $('#dateInp'); i.classList.remove('hidden'); i.style.cssText = 'position:absolute;opacity:0;width:1px;height:1px'; if (i.showPicker) { try { i.showPicker(); } catch (e) { i.focus(); } } else i.focus(); };
@@ -273,6 +281,65 @@ function renderToday() {
   main.querySelectorAll('[data-ex]').forEach(el => el.onclick = () => openExercise(k, el.dataset.ex));
   main.querySelectorAll('[data-mealmenu]').forEach(b => b.onclick = () => openMealMenu(k, b.dataset.mealmenu));
   $('#addEx').onclick = () => openExercise(k);
+  $('#moreNut').onclick = () => openNutrients(k, c, T);
+  if ($('#copyDay')) $('#copyDay').onclick = () => {
+    const src = dayOf(addDays(k, -1)).items, day = ensureDay(k), ids = [];
+    src.forEach(i => { const e = Object.assign({}, i, { id: uid(), ts: Date.now() }); ids.push(e.id); day.items.push(e); });
+    save(); render(); toast('已复制 ' + src.length + ' 样', () => { const d = ensureDay(k); d.items = d.items.filter(x => !ids.includes(x.id)); save(); render(); });
+  };
+  bindWater(k);
+}
+function isStandalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+function tipsHTML() {
+  const t2 = S.tips || {}, out = [];
+  if (!isStandalone() && !t2.install) {
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    out.push(`<div class="card tip" data-tip="install"><b>把它装到主屏幕</b><div class="muted small">${ios ? '在 Safari 里点底部的"分享"按钮（方框加向上箭头），再点"添加到主屏幕"。' : '点浏览器右上角 ⋮ 菜单，选"添加到主屏幕"或"安装应用"。'}装好以后像 App 一样全屏打开，没网也能用，数据也更不容易被系统清掉。</div><button class="iconbtn" data-close aria-label="不再提示">✕</button></div>`);
+  }
+  const days = Object.keys(S.log).length;
+  if (days >= 5 && (!S.lastBackup || Date.now() - S.lastBackup > 14 * 864e5) && (!t2.backup || Date.now() - t2.backup > 7 * 864e5)) {
+    out.push(`<div class="card tip" data-tip="backup"><b>该备份啦</b><div class="muted small">数据只存在这台手机里，${S.lastBackup ? '上次备份是 ' + Math.floor((Date.now() - S.lastBackup) / 864e5) + ' 天前' : '还没备份过'}。导出一个文件存到网盘或发给自己，换手机也能恢复。</div><div class="mealbtns"><button class="chip add" id="tipBackup">现在备份</button></div><button class="iconbtn" data-close aria-label="稍后提醒">✕</button></div>`);
+  }
+  return out.join('');
+}
+function bindTips() {
+  main.querySelectorAll('.tip [data-close]').forEach(b => b.onclick = () => { const k = b.closest('.tip').dataset.tip; S.tips = Object.assign({}, S.tips, { [k]: Date.now() }); save(); b.closest('.tip').remove(); });
+  const tb = $('#tipBackup'); if (tb) tb.onclick = async () => { await exportData(); render(); };
+}
+function waterGoal() { return (S.profile && S.profile.waterGoal) || 2000; }
+function waterCard(k) {
+  const ml = dayOf(k).water || 0, goal = waterGoal(), cups = Math.ceil(goal / 250), full = Math.floor(ml / 250);
+  return `<div class="card water"><h2 style="display:flex;align-items:center;margin:0 0 8px">喝水<span class="k num" style="margin-left:auto;font-size:14px;color:var(--sub);font-weight:500">${ml} / ${goal} ml</span></h2>
+    <div class="cups">${Array.from({ length: Math.max(cups, full) }, (_, i) => `<span class="cup ${i < full ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="mealbtns"><button class="chip add" data-w="250">＋ 1 杯 250ml</button><button class="chip" data-w="500">＋ 500ml</button>${ml ? '<button class="chip" data-w="-250">− 250ml</button>' : ''}</div></div>`;
+}
+function bindWater(k) {
+  main.querySelectorAll('[data-w]').forEach(b => b.onclick = () => {
+    const d = ensureDay(k); d.water = Math.max(0, (d.water || 0) + num(b.dataset.w)); save();
+    const card = main.querySelector('.card.water'); card.outerHTML = waterCard(k); bindWater(k);
+    if (d.water >= waterGoal() && d.water - num(b.dataset.w) < waterGoal()) toast('今天喝水达标了');
+  });
+}
+function openNutrients(k, c, T) {
+  const p = S.profile, n = T.n, male = p.sex === 'm';
+  const kc = n.protein * 4 + n.carbs * 4 + n.fat * 9 || 1;
+  const rows = [
+    ['热量', r0(n.kcal) + ' 千卡', '预算 ' + r0(c.budget + T.ex), n.kcal / (c.budget + T.ex)],
+    ['蛋白质', r1(n.protein) + ' g', '目标 ' + r0(c.protein) + ' g', n.protein / c.protein],
+    ['碳水', r1(n.carbs) + ' g', '目标 ' + r0(c.carbs) + ' g', n.carbs / c.carbs],
+    ['其中糖', r1(n.sugar) + ' g', '参考：添加糖最好少于 30 g', null],
+    ['脂肪', r1(n.fat) + ' g', '目标 ' + r0(c.fat) + ' g', n.fat / c.fat],
+    ['其中饱和脂肪', r1(n.satfat) + ' g', '上限 ' + (male ? 30 : 20) + ' g', n.satfat / (male ? 30 : 20), true],
+    ['膳食纤维', r1(n.fiber) + ' g', '目标 30 g', n.fiber / 30],
+    ['盐', r1(n.salt) + ' g', '上限 6 g', n.salt / 6, true],
+  ];
+  sheet('全部营养 · ' + niceDate(k)[0], `
+    <div class="split"><i style="flex:${n.protein * 4};background:var(--p)"></i><i style="flex:${n.carbs * 4};background:var(--c)"></i><i style="flex:${n.fat * 9};background:var(--f)"></i></div>
+    <div class="legend" style="margin-bottom:10px"><span><i style="background:var(--p)"></i>蛋白质 ${r0(n.protein * 4 / kc * 100)}%</span><span><i style="background:var(--c)"></i>碳水 ${r0(n.carbs * 4 / kc * 100)}%</span><span><i style="background:var(--f)"></i>脂肪 ${r0(n.fat * 9 / kc * 100)}%</span></div>
+    ${rows.map(([nm, v, ref, pct, isMax]) => `<div class="nrow"><div class="row between"><span>${nm}</span><b class="num">${v}</b></div>
+      ${pct != null ? `<div class="bar"><i style="width:${Math.min(100, pct * 100)}%;background:${isMax ? (pct > 1 ? 'var(--danger)' : 'var(--accent)') : (pct > 1.1 ? 'var(--danger)' : 'var(--brand)')}"></i></div>` : ''}
+      <div class="muted small">${ref}${pct != null ? ' · ' + r0(pct * 100) + '%' : ''}</div></div>`).join('')}
+    <div class="muted small" style="margin-top:10px">饱和脂肪、盐、纤维的参考值来自英国 NHS 成人建议。维生素和矿物质在英国包装上一般不标，所以没有统计。</div>`);
 }
 
 /* ---------- 底部弹层 ---------- */
@@ -300,7 +367,7 @@ function confirmBox(msg, okText, fn, danger = true) {
 
 /* ---------- 添加食物 ---------- */
 function foodRow(f, extra = '') {
-  return `<div class="fi" data-fid="${esc(f.id)}"><div class="nm"><div>${esc(foodName(f))}${f.source === 'custom' ? '<span class="tag">自建</span>' : ''}</div>
+  return `<div class="fi" data-fid="${esc(f.id)}"><div class="nm"><div>${esc(foodName(f))}${f.source === 'custom' ? '<span class="tag">自建</span>' : f.source === 'recipe' ? '<span class="tag">菜谱</span>' : ''}</div>
   <small>${esc([f.nameZh && f.name !== f.nameZh ? f.name : '', f.brand].filter(Boolean).join(' · '))}${f.nameZh || f.brand ? ' · ' : ''}<span class="num">${r0(f.per100.kcal)} 千卡/100${f.unit || 'g'}</span>${extra}</small></div><div>›</div></div>`;
 }
 function searchLocal(q) {
@@ -311,57 +378,96 @@ function searchLocal(q) {
     return words.every(w => hay.includes(w));
   }).slice(0, 50);
 }
-function openAdd(meal) {
-  const s = sheet('添加到' + t('meals.' + meal), `
+function openAdd(meal, opts = {}) {
+  const picking = !!opts.onPick;
+  const s = sheet(picking ? '选择食材' : '添加到' + t('meals.' + meal), `
     <div class="search"><input class="inp" id="q" placeholder="搜索食物（中英文都可以）" autocomplete="off" enterkeyhint="search">
-    <div class="btns" style="margin-top:8px"><button class="btn sec" id="bScan">扫条码</button><button class="btn sec" id="bNew">新建食物</button></div></div>
+    <div class="btns three" style="margin-top:8px"><button class="btn sec" id="bScan">扫条码</button><button class="btn sec" id="bNew">新建食物</button>${picking ? '' : '<button class="btn sec" id="bQuick">快速添加</button>'}</div></div>
     <div id="res"></div>`, { full: true });
   const res = $('#res', s.el), q = $('#q', s.el);
-  const pick = list => res.querySelectorAll('[data-fid]').forEach(el => el.onclick = () => {
+  const finish = () => { s.close(); render(); };
+  const choose = (f, isNew) => openPortion(f, picking
+    ? { isNew, onPick: (food, g) => { s.close(); opts.onPick(food, g); } }
+    : { meal, day: curDay, isNew, onDone: finish });
+  const pick = (list, box = res) => box.querySelectorAll('[data-fid]').forEach(el => el.onclick = () => {
     const f = list.find(x => x.id === el.dataset.fid);
-    openPortion(f, { meal, day: curDay, onDone: () => { s.close(); render(); } });
+    choose(S.foods[f.id] || f, !S.foods[f.id]);
   });
   function base() {
-    const rec = recentFoods(), meals = S.meals;
-    res.innerHTML = (meals.length ? `<div class="sec-t">常用餐</div><div class="flist">${meals.map(m => `<div class="fi" data-meal="${m.id}"><div class="nm"><div>${esc(m.name)}</div><small class="num">${m.items.length} 样 · ${r0(m.items.reduce((a, i) => a + (S.foods[i.foodId] ? S.foods[i.foodId].per100.kcal * i.g / 100 : 0), 0))} 千卡</small></div><div class="chip add">加入</div></div>`).join('')}</div>` : '')
+    const rec = recentFoods(), freq = frequentFoods(8), meals = picking ? [] : S.meals;
+    const recipes = Object.values(S.foods).filter(f => f.source === 'recipe' && (!opts.exclude || f.id !== opts.exclude));
+    res.innerHTML = (meals.length ? `<div class="sec-t">常用餐</div><div class="flist">${meals.map(m => `<div class="fi" data-meal="${m.id}"><div class="nm"><div>${esc(m.name)}</div><small class="num">${m.items.length} 样 · ${r0(mealKcal(m))} 千卡</small></div><div class="chip add">加入</div></div>`).join('')}</div>` : '')
+      + (freq.length >= 3 ? `<div class="sec-t">常吃</div><div class="flist">${freq.map(r => foodRow(r.f, ` · 吃过 ${r.n} 次`)).join('')}</div>` : '')
+      + (recipes.length && picking ? '' : recipes.length ? `<div class="sec-t">我的菜谱</div><div class="flist">${recipes.map(f => foodRow(f)).join('')}</div>` : '')
       + `<div class="sec-t">最近吃过</div>` + (rec.length ? `<div class="flist">${rec.map(r => foodRow(r.f, ` · 上次 ${r0(r.g)}${r.f.unit || 'g'}`)).join('')}</div>` : `<div class="empty">还没有记录。可以搜索、扫条码，或者新建食物。</div>`);
-    pick(rec.map(r => r.f));
+    pick(rec.map(r => r.f).concat(freq.map(r => r.f), recipes));
     res.querySelectorAll('[data-meal]').forEach(el => el.onclick = () => {
-      const m = S.meals.find(x => x.id === el.dataset.meal), day = ensureDay(curDay);
-      let n = 0;
-      m.items.forEach(i => { const f = S.foods[i.foodId]; if (f) { day.items.push(mkEntry(f, i.g, meal)); n++; } });
-      save(); s.close(); render(); toast('已加入"' + m.name + '"（' + n + ' 样）');
+      const m = S.meals.find(x => x.id === el.dataset.meal), dk = curDay, day = ensureDay(dk);
+      const added = [];
+      m.items.forEach(i => { const f = S.foods[i.foodId]; if (f) { const e = mkEntry(f, i.g, meal); day.items.push(e); added.push(e.id); } });
+      save(); finish();
+      toast('已加入"' + m.name + '"（' + added.length + ' 样）', () => { const d = ensureDay(dk); d.items = d.items.filter(x => !added.includes(x.id)); save(); render(); });
     });
   }
   let timer;
   q.oninput = () => { clearTimeout(timer); timer = setTimeout(doLocal, 150); };
-  q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doOnline(); } };
+  q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); q.blur(); doOnline(); } };
   function doLocal() {
     const v = q.value.trim();
     if (!v) return base();
-    const loc = searchLocal(v);
+    const loc = searchLocal(v).filter(f => !opts.exclude || f.id !== opts.exclude);
     res.innerHTML = `<div class="sec-t">我的食物库</div>` + (loc.length ? `<div class="flist">${loc.map(f => foodRow(f)).join('')}</div>` : `<div class="empty">本地没找到</div>`)
-      + `<button class="btn ghost block" id="bOnline" style="margin-top:10px">在线搜索"${esc(v)}"（Open Food Facts）</button>
-      <div class="muted small" style="margin-top:6px">在线库里英国商品大多是英文名，用英文搜更容易找到，比如 "tesco chicken breast"。</div><div id="onl"></div>`;
+      + `<button class="btn ghost block" id="bOnline" style="margin-top:10px">在线搜索"${esc(v)}"</button>
+      <div class="muted small" style="margin-top:6px">在线库（Open Food Facts）里英国商品多是英文名，用英文搜更容易找到，比如 "tesco chicken breast"。</div><div id="onl"></div>`;
     pick(loc);
     $('#bOnline', s.el).onclick = doOnline;
   }
   async function doOnline() {
     const v = q.value.trim(); if (!v) return;
     if (!$('#onl', s.el)) doLocal();
-    const box = $('#onl', s.el); box.innerHTML = `<div class="empty">正在搜索…</div>`;
+    const box = $('#onl', s.el); box.innerHTML = `<div class="empty"><span class="spin"></span> 正在搜索…</div>`;
     try {
       const list = await offSearch(v);
-      box.innerHTML = `<div class="sec-t">在线结果</div>` + (list.length ? `<div class="flist">${list.map(f => foodRow(f)).join('')}</div>` : `<div class="empty">没有找到。可以换个英文关键词，或者新建食物。</div>`);
-      box.querySelectorAll('[data-fid]').forEach(el => el.onclick = () => {
-        const f = list.find(x => x.id === el.dataset.fid);
-        openPortion(S.foods[f.id] || f, { meal, day: curDay, isNew: !S.foods[f.id], onDone: () => { s.close(); render(); } });
-      });
-    } catch (e) { box.innerHTML = `<div class="empty">网络出错了，或者在线库太忙（每分钟最多搜 10 次）。稍后再试。</div>`; }
+      box.innerHTML = `<div class="sec-t">在线结果</div>` + (list.length ? `<div class="flist">${list.map(f => foodRow(S.foods[f.id] || f)).join('')}</div>` : `<div class="empty">没有找到。可以换个英文关键词，或者新建食物。</div>`);
+      pick(list, box);
+    } catch (e) { box.innerHTML = `<div class="empty">网络出错了，或者在线库暂时太忙，稍后再试。</div>`; }
   }
-  $('#bScan', s.el).onclick = () => openScanner(meal, () => { s.close(); render(); });
-  $('#bNew', s.el).onclick = () => openFoodEdit(null, { onSaved: f => openPortion(f, { meal, day: curDay, onDone: () => { s.close(); render(); } }) });
+  $('#bScan', s.el).onclick = () => openScanner(meal, picking ? null : finish, picking ? (food, g) => { s.close(); opts.onPick(food, g); } : null);
+  $('#bNew', s.el).onclick = () => openFoodEdit(null, { onSaved: f => choose(f, false) });
+  if (!picking) $('#bQuick', s.el).onclick = () => openQuick(curDay, meal, null, finish);
   base();
+}
+function frequentFoods(limit) {
+  const cnt = new Map(), since = addDays(todayKey(), -60);
+  Object.keys(S.log).filter(k => k >= since).forEach(k => S.log[k].items.forEach(it => { if (it.foodId && S.foods[it.foodId]) cnt.set(it.foodId, (cnt.get(it.foodId) || 0) + 1); }));
+  return [...cnt.entries()].filter(e => e[1] >= 2).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([id, n]) => ({ f: S.foods[id], n }));
+}
+function mealKcal(m) { return m.items.reduce((a, i) => a + (S.foods[i.foodId] ? S.foods[i.foodId].per100.kcal * i.g / 100 : 0), 0); }
+
+/* ---------- 快速添加（只记热量，不建食物） ---------- */
+function openQuick(day, meal, entry, onDone) {
+  const n = entry ? entry.per100 : {};
+  let m = entry ? entry.meal : meal;
+  const s = sheet(entry ? '编辑快速添加' : '快速添加', `
+    <div class="muted small">不想建食物时用，比如外面吃饭估个数。</div>
+    <label class="f"><span>名称</span><input class="inp" id="qn" value="${esc(entry ? entry.name : '')}" placeholder="比如：公司午饭"></label>
+    <label class="f"><span>热量（千卡）*</span><input class="inp" id="qk" type="number" inputmode="decimal" value="${entry ? r0(n.kcal) : ''}"></label>
+    <div class="grid3"><label class="f"><span>蛋白质 g</span><input class="inp" id="qp" type="number" inputmode="decimal" value="${entry && n.protein ? r1(n.protein) : ''}"></label>
+    <label class="f"><span>碳水 g</span><input class="inp" id="qc" type="number" inputmode="decimal" value="${entry && n.carbs ? r1(n.carbs) : ''}"></label>
+    <label class="f"><span>脂肪 g</span><input class="inp" id="qf" type="number" inputmode="decimal" value="${entry && n.fat ? r1(n.fat) : ''}"></label></div>
+    <label class="f"><span>餐次</span><div class="seg" id="ml">${['breakfast', 'lunch', 'dinner', 'snack'].map(x => `<button data-m="${x}" class="${x === m ? 'on' : ''}">${t('meals.' + x)}</button>`).join('')}</div></label>
+    <div class="btns">${entry ? '<button class="btn danger" id="del">删除</button>' : ''}<button class="btn" id="ok">${entry ? '保存' : '添加'}</button></div>`);
+  const el = s.el;
+  el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { m = b.dataset.m; el.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); });
+  setTimeout(() => { const k = $('#qk', el); if (!entry && k) k.focus(); }, 250);
+  if (entry) $('#del', el).onclick = () => { const d = ensureDay(day), idx = d.items.indexOf(entry); d.items.splice(idx, 1); save(); s.close(); render(); toast('已删除', () => { ensureDay(day).items.splice(idx, 0, entry); save(); render(); }); };
+  $('#ok', el).onclick = () => {
+    const kcal = num($('#qk', el).value); if (!(kcal > 0)) return toast('请填热量');
+    const per100 = { kcal, protein: num($('#qp', el).value), carbs: num($('#qc', el).value), fat: num($('#qf', el).value), sugar: 0, satfat: 0, fiber: 0, salt: 0 };
+    const rec = { quick: true, meal: m, foodId: null, name: $('#qn', el).value.trim() || '快速添加', unit: '份', g: 100, per100 };
+    if (entry) Object.assign(entry, rec); else ensureDay(day).items.push(Object.assign({ id: uid(), ts: Date.now() }, rec));
+    save(); s.close(); onDone ? onDone() : render(); buzz(); toast(entry ? '已保存' : '已添加 ' + r0(kcal) + ' 千卡');
+  };
 }
 function mkEntry(f, g, meal) {
   return { id: uid(), ts: Date.now(), meal, foodId: f.id, name: foodName(f), unit: f.unit || 'g', g, per100: Object.assign({}, f.per100) };
@@ -379,15 +485,15 @@ function portionHTML(f, g, meal, showMeal = true) {
   ${showMeal ? `<label class="f"><span>餐次</span><div class="seg" id="ml">${['breakfast', 'lunch', 'dinner', 'snack'].map(m => `<button data-m="${m}" class="${m === meal ? 'on' : ''}">${t('meals.' + m)}</button>`).join('')}</div></label>` : ''}
   <details style="margin-top:6px"><summary class="muted small">更多营养（按这次的量）</summary><table class="nut2">${NK.map(k => `<tr><td>${NNAME[k]}</td><td class="num">${k === 'kcal' ? r0(n[k]) + ' 千卡' : r1(n[k]) + ' g'}</td></tr>`).join('')}</table></details>`;
 }
-function openPortion(f, { meal, day, entry, isNew, onDone }) {
+function openPortion(f, { meal, day, entry, isNew, onDone, onPick }) {
   let g = entry ? entry.g : ((f.servings && f.servings[0]) ? f.servings[0].g : (recentFoods(200).find(r => r.f.id === f.id) || {}).g || 100);
   let m = entry ? entry.meal : meal;
   const s = sheet(foodName(f), `<div id="pw"></div>
     ${isNew ? `<label class="f"><span>中文名（选填，存下来以后显示这个名字）</span><input class="inp" id="zh" placeholder="比如：Tesco 鸡胸肉" value="${esc(f.nameZh || '')}"></label>` : ''}
-    <div class="btns">${entry ? '<button class="btn danger" id="del">删除</button>' : `<button class="btn ghost" id="ed">改营养信息</button>`}<button class="btn" id="ok">${entry ? '保存' : '添加'}</button></div>`);
+    <div class="btns">${entry ? '<button class="btn danger" id="del">删除</button>' : `<button class="btn ghost" id="ed">改营养信息</button>`}<button class="btn" id="ok">${entry ? '保存' : onPick ? '选好了' : '添加'}</button></div>`);
   const pw = $('#pw', s.el);
   function draw(keepFocus) {
-    pw.innerHTML = portionHTML(f, g, m);
+    pw.innerHTML = portionHTML(f, g, m, !onPick);
     const gi = $('#g', s.el);
     gi.oninput = () => { g = num(gi.value); const n = nutFor(f.per100, g); const bs = pw.querySelectorAll('.nut b'); bs[0].textContent = r0(n.kcal); bs[1].textContent = r1(n.protein); bs[2].textContent = r1(n.carbs); bs[3].textContent = r1(n.fat); pw.querySelectorAll('.nut2 td.num').forEach((td, i) => td.textContent = i === 0 ? r0(n.kcal) + ' 千卡' : r1(n[NK[i]]) + ' g'); };
     pw.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { g = f.servings[b.dataset.sv].g; draw(); });
@@ -397,20 +503,26 @@ function openPortion(f, { meal, day, entry, isNew, onDone }) {
     pw.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { m = b.dataset.m; pw.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); });
   }
   draw();
-  if (entry) $('#del', s.el).onclick = () => { const d = ensureDay(day); d.items = d.items.filter(i => i.id !== entry.id); save(); s.close(); onDone && onDone(); toast('已删除'); };
-  else $('#ed', s.el).onclick = () => openFoodEdit(f, { onSaved: nf => { s.close(); openPortion(nf, { meal: m, day, onDone }); } });
+  if (entry) $('#del', s.el).onclick = () => {
+    const d = ensureDay(day), idx = d.items.indexOf(entry);
+    d.items.splice(idx, 1); save(); s.close(); onDone && onDone();
+    toast('已删除 ' + entry.name, () => { ensureDay(day).items.splice(idx, 0, entry); save(); render(); });
+  };
+  else $('#ed', s.el).onclick = () => f.source === 'recipe' ? (s.close(), openRecipe(S.foods[f.id])) : openFoodEdit(f, { onSaved: nf => { s.close(); openPortion(nf, { meal: m, day, onDone, onPick }); } });
   $('#ok', s.el).onclick = () => {
     if (!(g > 0)) return toast('请填吃了多少');
     if (isNew) { const zh = $('#zh', s.el).value.trim(); if (zh) f.nameZh = zh; }
-    if (!S.foods[f.id] || isNew) upsertFood(f);
+    if (!entry && (!S.foods[f.id] || isNew)) upsertFood(f);
+    if (onPick) { s.close(); onPick(S.foods[f.id] || f, g); return; }
     const d = ensureDay(day);
     if (entry) { Object.assign(entry, { g, meal: m }); }
     else d.items.push(mkEntry(S.foods[f.id], g, m));
-    save(); s.close(); onDone && onDone(); toast(entry ? '已保存' : '已添加 ' + r0(nutFor(f.per100, g).kcal) + ' 千卡');
+    save(); s.close(); onDone && onDone(); buzz(); toast(entry ? '已保存' : '已添加 ' + r0(nutFor(f.per100, g).kcal) + ' 千卡');
   };
 }
 function openEntry(day, id) {
   const e = dayOf(day).items.find(i => i.id === id); if (!e) return;
+  if (e.quick) return openQuick(day, e.meal, e);
   const f = S.foods[e.foodId] || { id: e.foodId, name: e.name, unit: e.unit, per100: e.per100, servings: [] };
   const ff = Object.assign({}, f, { per100: e.per100 });
   openPortion(ff, { day, entry: e, onDone: render });
@@ -484,9 +596,61 @@ function openFoodEdit(f, { barcode, onSaved } = {}) {
   };
 }
 
+/* ---------- 菜谱 ---------- */
+function recipeCalc(r) {
+  const tot = sumN(r.items.map(i => nutFor(i.per100, i.g)));
+  const raw = r.items.reduce((a, i) => a + i.g, 0);
+  const weight = r.cooked > 0 ? r.cooked : raw;
+  const per100 = {}; NK.forEach(k => per100[k] = weight ? tot[k] / weight * 100 : 0);
+  return { tot, raw, weight, per100, perServing: r.servings > 0 ? weight / r.servings : weight };
+}
+function openRecipe(f, { onSaved } = {}) {
+  const isNew = !f;
+  const r = f && f.recipe ? JSON.parse(JSON.stringify(f.recipe)) : { items: [], servings: 2, cooked: 0 };
+  let name = f ? foodName(f) : '';
+  const s = sheet(isNew ? '新建菜谱' : '编辑菜谱', `
+    <div class="muted small">把自己做的菜的食材和用量填进来，自动算出每份的营养。</div>
+    <label class="f"><span>菜名 *</span><input class="inp" id="rn" value="${esc(name)}" placeholder="比如：番茄炒蛋"></label>
+    <div class="grid2"><label class="f"><span>做出来分成几份</span><input class="inp" id="rs" type="number" inputmode="decimal" value="${r.servings || 1}"></label>
+    <label class="f"><span>做好后总重 g（选填）</span><input class="inp" id="rw" type="number" inputmode="decimal" value="${r.cooked || ''}" placeholder="不填=按生重"></label></div>
+    <div class="muted small">称了成品总重的话，以后可以按"吃了多少克"记，更准。</div>
+    <div class="sec-t">食材</div><div class="flist" id="ri"></div>
+    <button class="btn sec block" id="ra" style="margin-top:8px">＋ 添加食材</button>
+    <div class="card" style="margin-top:12px;background:var(--soft)" id="rsum"></div>
+    <div class="btns">${!isNew ? '<button class="btn danger" id="del">删除</button>' : ''}<button class="btn" id="ok">保存菜谱</button></div>`, { full: true });
+  const el = s.el;
+  function draw() {
+    r.servings = num($('#rs', el).value) || 1; r.cooked = num($('#rw', el).value) || 0;
+    $('#ri', el).innerHTML = r.items.map((i, k) => `<div class="fi"><div class="nm"><div>${esc(i.name)}</div><small class="num">${r0(i.per100.kcal * i.g / 100)} 千卡</small></div><input class="inp" style="width:84px" data-rg="${k}" inputmode="decimal" value="${r1(i.g)}"><span class="muted">g</span><button class="iconbtn" data-rd="${k}" aria-label="删除">✕</button></div>`).join('') || '<div class="empty">还没有食材</div>';
+    el.querySelectorAll('[data-rg]').forEach(x => x.oninput = () => { r.items[x.dataset.rg].g = num(x.value); sum(); });
+    el.querySelectorAll('[data-rd]').forEach(x => x.onclick = () => { r.items.splice(x.dataset.rd, 1); draw(); });
+    sum();
+  }
+  function sum() {
+    r.servings = num($('#rs', el).value) || 1; r.cooked = num($('#rw', el).value) || 0;
+    const c = recipeCalc(r), per = nutFor(c.per100, c.perServing);
+    $('#rsum', el).innerHTML = `<div class="calc"><span>整锅</span><b class="num">${r0(c.tot.kcal)} 千卡 · ${r0(c.weight)} g</b>
+      <span>每份（${r0(c.perServing)} g）</span><b class="num hl">${r0(per.kcal)} 千卡</b>
+      <span>每份 蛋白 / 碳水 / 脂肪</span><b class="num">${r1(per.protein)} / ${r1(per.carbs)} / ${r1(per.fat)} g</b></div>`;
+  }
+  $('#rs', el).oninput = sum; $('#rw', el).oninput = sum;
+  $('#ra', el).onclick = () => openAdd('snack', { exclude: f && f.id, onPick: (food, g) => { r.items.push({ foodId: food.id, name: foodName(food), g, per100: Object.assign({}, food.per100) }); draw(); } });
+  if (!isNew) $('#del', el).onclick = () => confirmBox('删除菜谱"' + name + '"？已经记下的饮食不受影响。', '删除', () => { delete S.foods[f.id]; save(); s.close(); render(); });
+  $('#ok', el).onclick = () => {
+    name = $('#rn', el).value.trim();
+    if (!name) return toast('请填菜名');
+    if (!r.items.length) return toast('请至少添加一样食材');
+    const c = recipeCalc(r);
+    const food = Object.assign(f || { id: 'r-' + uid() }, { source: 'recipe', name, nameZh: '', brand: '', barcode: '', unit: 'g', per100: c.per100, recipe: r,
+      servings: [{ n: '1 份（共 ' + r.servings + ' 份）', g: c.perServing }].concat(r.cooked ? [] : []) });
+    upsertFood(food); s.close(); toast('菜谱已保存'); onSaved ? onSaved(food) : render();
+  };
+  draw();
+}
+
 /* ---------- 扫条码 ---------- */
 let scanStop = null;
-function openScanner(meal, onDone) {
+function openScanner(meal, onDone, onPick) {
   const s = sheet('扫条码', `
     <div class="scan"><video id="vid" playsinline muted autoplay></video><div class="frame"></div><div class="msg" id="smsg">正在打开摄像头…</div></div>
     <div class="muted small" style="margin:8px 2px">把商品条码对准框里，扫到会自动识别。</div>
@@ -502,19 +666,19 @@ function openScanner(meal, onDone) {
     scanStop && scanStop(); scanStop = null;
     $('#smsg', el).textContent = '识别到 ' + code;
     const local = foodByBarcode(code);
-    const finish = () => { s.close(); onDone ? onDone() : render(); };
-    if (local) { s.close(); return openPortion(local, { meal, day: curDay, onDone: () => onDone ? onDone() : render() }); }
+    const go = (food, isNew) => openPortion(food, onPick ? { isNew, onPick } : { meal, day: curDay, isNew, onDone: () => onDone ? onDone() : render() });
+    if (local) { s.close(); return go(local, false); }
     $('#sres', el).innerHTML = `<div class="empty">正在查询 ${code} …</div>`;
     try {
       const r = await offBarcode(code);
-      if (r.food) { s.close(); openPortion(r.food, { meal, day: curDay, isNew: true, onDone: () => onDone ? onDone() : render() }); return; }
+      if (r.food) { s.close(); go(r.food, true); return; }
       $('#sres', el).innerHTML = `<div class="warn">${r.noNutrition ? '在线库里有这个商品（' + esc(r.name || '') + '），但没有营养数据。' : '在线库里没有这个条码（' + code + '）。'}照着包装上的营养标签填一次，以后扫这个条码就能直接用。</div>
         <button class="btn block" id="mk" style="margin-top:10px">手动录入这个商品</button><button class="btn ghost block" id="again" style="margin-top:8px">重新扫</button>`;
-      $('#mk', el).onclick = () => openFoodEdit({ id: 'c-' + uid(), source: 'custom', name: r.name || '', nameZh: '', brand: '', barcode: code, unit: 'g', per100: {}, servings: [] }, { onSaved: f => { s.close(); openPortion(f, { meal, day: curDay, onDone: () => onDone ? onDone() : render() }); } });
+      $('#mk', el).onclick = () => openFoodEdit({ id: 'c-' + uid(), source: 'custom', name: r.name || '', nameZh: '', brand: '', barcode: code, unit: 'g', per100: {}, servings: [] }, { onSaved: f => { s.close(); go(f, false); } });
       $('#again', el).onclick = () => { $('#sres', el).innerHTML = ''; handled = false; start(); };
     } catch (e) {
       $('#sres', el).innerHTML = `<div class="warn">查询失败，可能是网络问题。可以稍后再试，或者直接手动录入。</div><button class="btn block" id="mk" style="margin-top:10px">手动录入</button><button class="btn ghost block" id="again" style="margin-top:8px">重试</button>`;
-      $('#mk', el).onclick = () => openFoodEdit(null, { barcode: code, onSaved: f => { s.close(); openPortion(f, { meal, day: curDay, onDone: () => onDone ? onDone() : render() }); } });
+      $('#mk', el).onclick = () => openFoodEdit(null, { barcode: code, onSaved: f => { s.close(); go(f, false); } });
       $('#again', el).onclick = () => { handled = false; found(code); };
     }
   }
@@ -556,10 +720,11 @@ function openScanner(meal, onDone) {
   }
   start();
 }
-function zxHints() {
+function zxHints(hard) {
   const h = new Map();
   h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E, ZXing.BarcodeFormat.CODE_128]);
-  h.set(ZXing.DecodeHintType.TRY_HARDER, true);
+  // 注意：TRY_HARDER 会让摄像头连续识别失效（ZXing 的已知问题），只在识别照片时开
+  if (hard) h.set(ZXing.DecodeHintType.TRY_HARDER, true);
   return h;
 }
 async function decodeImage(file) {
@@ -573,7 +738,7 @@ async function decodeImage(file) {
     const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas'); c.width = img.naturalWidth * scale; c.height = img.naturalHeight * scale;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const reader = new ZXing.BrowserMultiFormatReader(zxHints());
+    const reader = new ZXing.BrowserMultiFormatReader(zxHints(true));
     const res = await reader.decodeFromImageUrl(c.toDataURL('image/jpeg', 0.92));
     return res && res.getText();
   } finally { URL.revokeObjectURL(url); }
@@ -617,6 +782,81 @@ function openExercise(day, id) {
   };
 }
 
+/* ---------- 报表 ---------- */
+let repDays = 7;
+function adaptiveTDEE() {
+  // 用最近 28 天（至少 14 天）的实际摄入和体重趋势，反推真实的每日消耗
+  const end = todayKey(), ws = sortedWeights();
+  if (ws.length < 2) return { ok: false, why: '需要至少 2 周的体重记录' };
+  let start = addDays(end, -28);
+  const firstW = ws[0].d; if (firstW > start) start = firstW;
+  const span = (parseD(end) - parseD(start)) / 864e5;
+  if (span < 14) return { ok: false, why: '需要至少 14 天的数据，现在有 ' + Math.max(0, Math.round(span)) + ' 天' };
+  const days = []; for (let k = start; k < end; k = addDays(k, 1)) days.push(k);
+  const logged = days.filter(k => dayOf(k).items.length);
+  if (logged.length < span * 0.8) return { ok: false, why: '这段时间有记录的天数太少（' + logged.length + '/' + days.length + ' 天），推算会不准' };
+  const intake = logged.reduce((a, k) => a + sumN(dayOf(k).items.map(itemNut)).kcal, 0) / logged.length;
+  const exAvg = logged.reduce((a, k) => a + dayOf(k).ex.reduce((x, e) => x + e.kcal, 0), 0) / logged.length;
+  const w0 = trendAt(start), w1 = trendAt(end);
+  const daily = (w0 - w1) * KCAL_PER_KG / span;
+  const est = intake + daily - exAvg;
+  const formula = calc().tdeeFormula;
+  return { ok: true, est, formula, intake, lost: w0 - w1, span: Math.round(span), logged: logged.length, factor: Math.max(0.75, Math.min(1.25, est / formula)) };
+}
+function renderReport() {
+  const end = todayKey(), days = []; for (let i = repDays - 1; i >= 0; i--) days.push(addDays(end, -i));
+  const data = days.map(k => { const T = dayTotals(k), c = calc(S.profile, trendAt(k) || currentWeight()); return { k, kcal: T.n.kcal, n: T.n, budget: c.budget + T.ex, logged: dayOf(k).items.length > 0 }; });
+  const lg = data.filter(d => d.logged && d.k !== end), L = lg.length || 1; // 今天还没吃完，不算进平均
+  const avg = key => lg.reduce((a, d) => a + d.n[key], 0) / L;
+  const avgK = avg('kcal'), within = lg.filter(d => d.kcal <= d.budget * 1.02).length;
+  const avgBudget = lg.reduce((a, d) => a + d.budget, 0) / L;
+  const kc = avg('protein') * 4 + avg('carbs') * 4 + avg('fat') * 9 || 1;
+  // 吃得最多的食物（按热量）
+  const top = new Map();
+  days.forEach(k => dayOf(k).items.forEach(i => { const key = i.foodId || i.name; const o = top.get(key) || { name: i.name, kcal: 0, n: 0 }; o.kcal += itemNut(i).kcal; o.n++; top.set(key, o); }));
+  const tops = [...top.values()].sort((a, b) => b.kcal - a.kcal).slice(0, 8);
+  const ad = adaptiveTDEE(), p = S.profile;
+  main.innerHTML = `<header class="top"><h1>报表</h1><div class="seg">${[7, 30].map(n => `<button data-rd="${n}" class="${repDays === n ? 'on' : ''}">${n} 天</button>`).join('')}</div></header>
+  <div class="card"><h2>每日热量</h2><svg class="chart" id="kc"></svg>
+    <div class="legend"><span><i style="background:var(--brand);height:8px"></i>预算内</span><span><i style="background:var(--danger);height:8px"></i>超出</span><span><i style="background:var(--accent)"></i>当天预算</span></div></div>
+  <div class="card"><div class="stats">
+    <div class="stat"><span>平均每天吃（${lg.length} 天，不含今天）</span><b class="num">${lg.length ? r0(avgK) : '—'}</b></div>
+    <div class="stat"><span>平均比预算</span><b class="num" style="color:${avgK > avgBudget ? 'var(--danger)' : 'var(--brand)'}">${lg.length ? (avgK > avgBudget ? '+' : '−') + r0(Math.abs(avgK - avgBudget)) : '—'}</b></div>
+    <div class="stat"><span>在预算内的天数</span><b class="num">${lg.length ? within + ' / ' + lg.length : '—'}</b></div>
+    <div class="stat"><span>平均蛋白质</span><b class="num">${lg.length ? r0(avg('protein')) + ' g' : '—'}</b></div>
+  </div>
+  ${lg.length ? `<div class="sec-t">平均三大营养占比</div><div class="split"><i style="flex:${avg('protein') * 4};background:var(--p)"></i><i style="flex:${avg('carbs') * 4};background:var(--c)"></i><i style="flex:${avg('fat') * 9};background:var(--f)"></i></div>
+  <div class="legend"><span><i style="background:var(--p)"></i>蛋白质 ${r0(avg('protein') * 4 / kc * 100)}%</span><span><i style="background:var(--c)"></i>碳水 ${r0(avg('carbs') * 4 / kc * 100)}%</span><span><i style="background:var(--f)"></i>脂肪 ${r0(avg('fat') * 9 / kc * 100)}%</span></div>
+  <div class="extra" style="margin-top:10px"><span>纤维 ${r0(avg('fiber'))} g/天</span><span>糖 ${r0(avg('sugar'))} g/天</span><span>盐 ${r1(avg('salt'))} g/天</span></div>` : ''}</div>
+  <div class="card"><h2>热量来源 Top ${tops.length || ''}</h2>${tops.length ? tops.map(t2 => `<div class="nrow"><div class="row between"><span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t2.name)}</span><b class="num">${r0(t2.kcal)} 千卡</b></div><div class="bar"><i style="width:${t2.kcal / tops[0].kcal * 100}%;background:var(--brand)"></i></div><div class="muted small">${t2.n} 次</div></div>`).join('') : '<div class="empty">这段时间还没有记录</div>'}</div>
+  <div class="card"><h2>按实际情况校准每日消耗</h2>
+    ${ad.ok ? `<div class="calc"><span>最近 ${ad.span} 天平均摄入</span><b class="num">${r0(ad.intake)}</b><span>体重趋势变化</span><b class="num">${ad.lost >= 0 ? '−' : '+'}${r1(Math.abs(ad.lost))} kg</b>
+      <div class="sep"></div><span>推算你真实的每日消耗</span><b class="num hl">${r0(ad.est)}</b><span>公式算的</span><b class="num">${r0(ad.formula)}</b></div>
+      <div class="muted small" style="margin-top:8px">推算值 = 平均摄入 + 体重减少对应的热量 − 运动。记录越完整越准。</div>
+      <div class="btns"><button class="btn sec" id="cal">按推算值校准${p.tdeeFactor && p.tdeeFactor !== 1 ? '（当前 ×' + r1(p.tdeeFactor * 100) / 100 + '）' : ''}</button></div>`
+      : `<div class="muted">${esc(ad.why)}。坚持每天记录饮食和体重，两周后这里会根据你的真实变化，算出比公式更准的每日消耗。</div>${p.tdeeFactor && p.tdeeFactor !== 1 ? `<div class="muted small" style="margin-top:6px">当前校准系数 ×${r1(p.tdeeFactor * 100) / 100}</div>` : ''}`}
+  </div>`;
+  main.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { repDays = +b.dataset.rd; render(); });
+  if ($('#cal')) $('#cal').onclick = () => confirmBox('把每日消耗从 ' + r0(ad.formula * (p.tdeeFactor || 1)) + ' 改为 ' + r0(ad.formula * ad.factor) + ' 千卡（×' + r1(ad.factor * 100) / 100 + '）？每日预算会跟着变。之后可以在"我的"里恢复。', '校准', () => { S.profile.tdeeFactor = ad.factor; save(); render(); toast('已校准'); }, false);
+  const svg = $('#kc'); const draw = () => drawKcal(svg, data); draw(); const ro = new ResizeObserver(draw); ro.observe(svg);
+}
+function drawKcal(svg, data) {
+  const W = svg.clientWidth || 320, H = svg.clientHeight || 220, L = 40, R = 8, T = 10, B = 24;
+  const hi = Math.max(500, ...data.map(d => Math.max(d.kcal, d.budget))) * 1.1;
+  const bw = (W - L - R) / data.length, y = v => T + (1 - v / hi) * (H - T - B);
+  let g = '';
+  const step = hi > 3000 ? 1000 : 500;
+  for (let v = 0; v <= hi; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--sub)">${v}</text>`;
+  data.forEach((d, i) => {
+    const x = L + i * bw, w = Math.max(2, bw * 0.62), cx = x + (bw - w) / 2;
+    if (d.logged) g += `<rect x="${cx}" y="${y(d.kcal)}" width="${w}" height="${Math.max(0, y(0) - y(d.kcal))}" rx="${Math.min(4, w / 3)}" fill="${d.kcal > d.budget * 1.02 ? 'var(--danger)' : 'var(--brand)'}" opacity="${d.k === todayKey() ? 0.45 : 1}"/>`;
+    g += `<line x1="${x + 1}" x2="${x + bw - 1}" y1="${y(d.budget)}" y2="${y(d.budget)}" stroke="var(--accent)" stroke-width="2"/>`;
+    const z = parseD(d.k);
+    if (data.length <= 7 || i % 5 === 0 || i === data.length - 1) g += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--sub)">${data.length <= 7 ? WD[z.getDay()].slice(1) : (z.getMonth() + 1) + '/' + z.getDate()}</text>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
+}
+
 /* ---------- 体重 ---------- */
 function renderWeight() {
   const ws = sortedWeights(), p = S.profile, tk = todayKey();
@@ -634,10 +874,10 @@ function renderWeight() {
   let eta = '';
   if (perWeek != null && p.goalWeight && trend && perWeek < -0.02 && trend > p.goalWeight) {
     const wk = (trend - p.goalWeight) / -perWeek; const d = new Date(); d.setDate(d.getDate() + Math.round(wk * 7));
-    eta = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    eta = d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
   }
   main.innerHTML = `<header class="top"><h1>体重</h1></header>
-  <div class="card"><div class="row"><input class="inp grow" id="wv" type="number" inputmode="decimal" step="0.1" placeholder="今天的体重 kg" value="${todayW ? todayW.kg : ''}"><input class="inp" id="wd" type="date" value="${tk}" style="width:150px"><button class="btn" id="wsave">记录</button></div>
+  <div class="card"><div class="wform"><label><span class="muted small">体重 kg</span><input class="inp" id="wv" type="number" inputmode="decimal" step="0.1" placeholder="比如 79.6" value="${todayW ? todayW.kg : ''}"></label><label><span class="muted small">日期</span><input class="inp" id="wd" type="date" value="${tk}" max="${tk}"></label><button class="btn" id="wsave">记录</button></div>
   <div class="muted small" style="margin-top:6px">建议每天早上起床、上完厕所、吃东西前称。每天会有水分波动，看趋势线就好。</div></div>
   <div class="card"><h2>趋势</h2>${ws.length ? `<svg class="chart" id="ch"></svg><div class="legend"><span><i style="background:var(--sub);height:6px;width:6px;border-radius:50%"></i>每日体重</span><span><i style="background:var(--brand)"></i>7 天平均</span>${p.goalWeight ? '<span><i style="background:var(--accent)"></i>目标</span>' : ''}</div>` : '<div class="empty">记两三天以后这里会出现趋势图</div>'}</div>
   <div class="card"><div class="stats">
@@ -684,15 +924,20 @@ function drawChart(svg, ws, goal) {
 function renderFoods() {
   main.innerHTML = `<header class="top"><h1>食物库</h1><button class="btn sec" id="nf">＋ 新建</button></header>
   <div class="search"><input class="inp" id="fq" placeholder="搜索我的食物" autocomplete="off"></div>
+  <div class="card" id="recCard"></div>
   <div class="card" id="mealsCard"></div>
   <div class="card"><h2>我的食物 <span class="muted small" id="fc"></span></h2><div class="flist" id="fl"></div></div>`;
   const draw = () => {
     const q = $('#fq').value.trim();
-    const list = q ? searchLocal(q) : Object.values(S.foods).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const list = (q ? searchLocal(q) : Object.values(S.foods).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))).filter(f => f.source !== 'recipe');
     $('#fc').textContent = Object.keys(S.foods).length + ' 种';
     $('#fl').innerHTML = list.map(f => foodRow(f)).join('') || '<div class="empty">还没有食物。记录时扫码或搜到的食物会自动存到这里，也可以点右上角新建。</div>';
     $('#fl').querySelectorAll('[data-fid]').forEach(el => el.onclick = () => openFoodEdit(S.foods[el.dataset.fid]));
   };
+  const recs = Object.values(S.foods).filter(f => f.source === 'recipe');
+  $('#recCard').innerHTML = `<div class="row between"><h2 style="margin:0">我的菜谱</h2><button class="chip add" id="nr">＋ 新建菜谱</button></div>` + (recs.length ? `<div class="flist" style="margin-top:6px">${recs.map(f => foodRow(f, ' · 每份 ' + r0(f.per100.kcal * f.servings[0].g / 100) + ' 千卡')).join('')}</div>` : '<div class="muted small" style="margin-top:6px">自己做饭的话，把食材和用量填进来，自动算每份营养。</div>');
+  $('#recCard').querySelectorAll('[data-fid]').forEach(el => el.onclick = () => openRecipe(S.foods[el.dataset.fid]));
+  $('#nr').onclick = () => openRecipe(null);
   const mc = $('#mealsCard');
   mc.innerHTML = `<h2>常用餐</h2>` + (S.meals.length ? `<div class="flist">${S.meals.map(m => `<div class="fi" data-mid="${m.id}"><div class="nm"><div>${esc(m.name)}</div><small>${esc(m.items.map(i => S.foods[i.foodId] ? foodName(S.foods[i.foodId]) + ' ' + r0(i.g) + 'g' : '').filter(Boolean).join('、'))}</small></div><div>›</div></div>`).join('')}</div>` : '<div class="muted small">在"今天"页面，点某一餐右边的 ⋯ 可以把它存为常用餐。</div>');
   mc.querySelectorAll('[data-mid]').forEach(el => el.onclick = () => {
@@ -742,7 +987,7 @@ function bindProfile(root, p) {
 function calcHTML(c, p) {
   return `<div class="calc">
     <span>基础代谢 BMR <small class="muted">（Mifflin-St Jeor，${c.age} 岁，${r1(c.w)} kg）</small></span><b class="num">${r0(c.bmr)}</b>
-    <span>× 活动系数 ${p.activity}</span><span></span>
+    <span>× 活动系数 ${p.activity}${c.factor !== 1 ? ' × 校准 ' + r1(c.factor * 100) / 100 : ''}</span><span></span>
     <span>= 每日总消耗 TDEE</span><b class="num">${r0(c.tdee)}</b>
     <span>− 每日缺口 <small class="muted">（每周 ${r1(c.weekly * 100) / 100} kg）</small></span><b class="num">${r0(c.deficit)}</b>
     <div class="sep"></div>
@@ -783,6 +1028,8 @@ function renderMe() {
       <label class="f"><span>蛋白质 g / 每公斤体重</span><input class="inp" id="ppk" type="number" inputmode="decimal" step="0.1" value="${p.proteinPerKg || 1.8}"></label>
       <label class="f"><span>脂肪占热量 %</span><input class="inp" id="fp" type="number" inputmode="numeric" value="${p.fatPct || 25}"></label>
     </div>
+    <label class="f"><span>每天喝水目标 ml</span><input class="inp" id="wg" type="number" inputmode="numeric" value="${p.waterGoal || 2000}"></label>
+    ${p.tdeeFactor && p.tdeeFactor !== 1 ? `<div class="row between" style="margin:6px 0"><span class="muted small">每日消耗已按实际数据校准 ×${r1(p.tdeeFactor * 100) / 100}</span><button class="chip" id="rstCal">恢复公式值</button></div>` : ''}
     <label class="f"><span>手动指定每日预算（千卡，留空=自动计算）</span><input class="inp" id="cb" type="number" inputmode="numeric" value="${p.customBudget || ''}"></label>
     <button class="btn sec block" id="sv2">保存高级设置</button></div>
   <div class="card"><h2>数据备份</h2>
@@ -799,11 +1046,12 @@ function renderMe() {
   let eb = p.exBack == null ? 0.5 : p.exBack;
   main.querySelectorAll('[data-eb]').forEach(b => b.onclick = () => { eb = num(b.dataset.eb); main.querySelectorAll('[data-eb]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#sv2').onclick = () => {
-    S.profile.exBack = eb; S.profile.proteinPerKg = num($('#ppk').value) || 1.8; S.profile.fatPct = num($('#fp').value) || 25;
+    S.profile.exBack = eb; S.profile.proteinPerKg = num($('#ppk').value) || 1.8; S.profile.fatPct = num($('#fp').value) || 25; S.profile.waterGoal = num($('#wg').value) || 2000;
     const cb = num($('#cb').value); S.profile.customBudget = cb >= 800 ? cb : null;
     if (cb && cb < 800) toast('预算太低，已忽略'); else toast('已保存');
     save(); render();
   };
+  if ($('#rstCal')) $('#rstCal').onclick = () => { S.profile.tdeeFactor = 1; save(); render(); toast('已恢复公式计算'); };
   $('#exp').onclick = exportData;
   $('#imp').onchange = importFile;
   $('#wipe').onclick = () => confirmBox('清空所有记录、食物和设置？这个操作不能撤销，建议先导出备份。', '全部清空', () => { S = blank(); save(); view = 'today'; render(); });
@@ -832,9 +1080,19 @@ function importFile(e) {
   rd.readAsText(f);
 }
 
+/* ========== 左右滑动切换日期 ========== */
+let tx = null, ty = null;
+main.addEventListener('touchstart', e => { if (view !== 'today' || sheetStack.length || e.touches.length > 1) { tx = null; return; } tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+main.addEventListener('touchend', e => {
+  if (tx == null || view !== 'today' || sheetStack.length) return;
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
+  if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) { curDay = addDays(curDay, dx < 0 ? 1 : -1); render(); main.classList.remove('slide-l', 'slide-r'); void main.offsetWidth; main.classList.add(dx < 0 ? 'slide-l' : 'slide-r'); }
+}, { passive: true });
+const buzz = () => { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
+
 /* ========== 启动 ========== */
 render();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'today' && !sheetStack.length) { const tk = todayKey(); if (curDay !== tk && curDay === addDays(tk, -1)) { curDay = tk; render(); } } });
 window.__ct = { calc, get S() { return S; } };
 })();
