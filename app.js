@@ -172,9 +172,12 @@ async function offBarcode(code) {
   return f ? { food: f } : { noNutrition: true, name: j.product.product_name };
 }
 async function offSearch(q) {
-  const url = 'https://world.openfoodfacts.org/cgi/search.pl?action=process&json=1&page_size=25&sort_by=unique_scans_n&countries_tags_en=united-kingdom&search_terms=' + encodeURIComponent(q) + '&fields=' + OFF_FIELDS;
-  const j = await offFetch(url);
-  return (j.products || []).map(offToFood).filter(Boolean);
+  // 先在英国站搜（只含英国在售商品），没结果再搜全球
+  const qs = '/cgi/search.pl?action=process&search_simple=1&json=1&page_size=25&sort_by=unique_scans_n&search_terms=' + encodeURIComponent(q) + '&fields=' + OFF_FIELDS;
+  let j = await offFetch('https://uk.openfoodfacts.org' + qs);
+  let list = (j.products || []).map(offToFood).filter(Boolean);
+  if (!list.length) { j = await offFetch('https://world.openfoodfacts.org' + qs); list = (j.products || []).map(offToFood).filter(Boolean); }
+  return list;
 }
 
 /* ========== 运动 ========== */
@@ -642,9 +645,9 @@ function renderWeight() {
   <div class="card"><h2>趋势</h2>${ws.length ? `<svg class="chart" id="ch"></svg><div class="legend"><span><i style="background:var(--sub);height:6px;width:6px;border-radius:50%"></i>每日体重</span><span><i style="background:var(--brand)"></i>7 天平均</span>${p.goalWeight ? '<span><i style="background:var(--accent)"></i>目标</span>' : ''}</div>` : '<div class="empty">记两三天以后这里会出现趋势图</div>'}</div>
   <div class="card"><div class="stats">
     <div class="stat"><span>当前（7 天平均）</span><b class="num">${trend ? r1(trend) + ' kg' : '—'}</b></div>
-    <div class="stat"><span>比起始已减</span><b class="num">${trend && start ? r1(start - trend) + ' kg' : '—'}</b></div>
-    <div class="stat"><span>最近每周变化</span><b class="num">${perWeek != null ? (perWeek > 0 ? '+' : '') + r1(perWeek * 100) / 100 + ' kg' : '—'}</b></div>
-    <div class="stat"><span>目标 ${p.goalWeight ? r1(p.goalWeight) + ' kg' : ''}</span><b class="num" style="font-size:16px">${eta ? '预计 ' + eta : (p.goalWeight && trend ? '还差 ' + r1(Math.max(0, trend - p.goalWeight)) + ' kg' : '—')}</b></div>
+    <div class="stat"><span>比起始${trend && start && start - trend < 0 ? '增加' : '已减'}</span><b class="num">${trend && start ? r1(Math.abs(start - trend)) + ' kg' : '—'}</b></div>
+    <div class="stat"><span>最近每周变化</span><b class="num">${perWeek != null ? (perWeek > 0 ? '+' : '') + (Math.round(perWeek * 100) / 100) + ' kg' : '—'}</b></div>
+    <div class="stat"><span>目标 ${p.goalWeight ? r1(p.goalWeight) + ' kg' : ''}</span><b style="font-size:15px;line-height:1.3;display:block">${eta ? '预计 ' + eta : (p.goalWeight && trend ? '还差 ' + r1(Math.max(0, trend - p.goalWeight)) + ' kg' : '—')}</b></div>
   </div></div>
   <div class="card"><h2>记录</h2><div class="wlist">${ws.slice().reverse().slice(0, 60).map(w => `<div class="w"><span class="grow">${w.d.replace(/-/g, '/')}</span><b class="num">${r1(w.kg)} kg</b><button class="iconbtn" data-wd="${w.d}" aria-label="删除">✕</button></div>`).join('') || '<div class="empty">还没有记录</div>'}</div></div>`;
   $('#wsave').onclick = () => {
