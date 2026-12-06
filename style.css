@@ -183,3 +183,6 @@ header.top .seg button{min-height:36px;padding:6px 12px}
 .slide-l{animation:sl .22s ease-out}.slide-r{animation:sr .22s ease-out}
 @keyframes sl{from{transform:translateX(24px);opacity:.5}}@keyframes sr{from{transform:translateX(-24px);opacity:.5}}
 @media (prefers-reduced-motion:reduce){.slide-l,.slide-r{animation:none}}
+textarea.inp{resize:vertical;min-height:64px;line-height:1.5}
+.more-body summary{cursor:pointer;padding:8px 0 0}
+.wlist .w .muted{margin-right:4px}

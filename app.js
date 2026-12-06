@@ -264,6 +264,7 @@ function renderToday() {
     ${T.exRaw ? `<div class="muted small" style="margin-top:8px">运动消耗按 ${r0(T.back * 100)}% 加回剩余热量，可在"我的"里修改。</div>` : ''}
   </div>
   ${waterCard(k)}
+  <div class="card"><h2>备注</h2><textarea class="inp" id="note" rows="2" placeholder="今天的情况，比如：聚餐、生理期、没睡好…">${esc(d.note || '')}</textarea></div>
   ${c.warns.length ? `<div class="warn">${c.warns.map(esc).join('<br>')}</div>` : ''}`;
   bindTips();
   $('#prevD').onclick = () => { curDay = addDays(curDay, -1); render(); };
@@ -288,13 +289,14 @@ function renderToday() {
     save(); render(); toast('已复制 ' + src.length + ' 样', () => { const d = ensureDay(k); d.items = d.items.filter(x => !ids.includes(x.id)); save(); render(); });
   };
   bindWater(k);
+  $('#note').onchange = e => { const v = e.target.value.trim(); if (v || S.log[k]) { ensureDay(k).note = v; save(); } };
 }
 function isStandalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
 function tipsHTML() {
   const t2 = S.tips || {}, out = [];
   if (!isStandalone() && !t2.install) {
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    out.push(`<div class="card tip" data-tip="install"><b>把它装到主屏幕</b><div class="muted small">${ios ? '在 Safari 里点底部的"分享"按钮（方框加向上箭头），再点"添加到主屏幕"。' : '点浏览器右上角 ⋮ 菜单，选"添加到主屏幕"或"安装应用"。'}装好以后像 App 一样全屏打开，没网也能用，数据也更不容易被系统清掉。</div><button class="iconbtn" data-close aria-label="不再提示">✕</button></div>`);
+    out.push(`<div class="card tip" data-tip="install"><b>把它装到主屏幕</b><div class="muted small">${ios ? '在 Safari 里点底部的"分享"按钮（方框加向上箭头），再点"添加到主屏幕"。注意：iPhone 上浏览器里和主屏幕图标里的数据是分开的，装好后请从图标打开使用（已有记录可先在"我的"里导出备份，再在图标里导入）。' : '点浏览器右上角 ⋮ 菜单，选"添加到主屏幕"或"安装应用"。'}装好以后像 App 一样全屏打开，没网也能用，数据也更不容易被系统清掉。</div><button class="iconbtn" data-close aria-label="不再提示">✕</button></div>`);
   }
   const days = Object.keys(S.log).length;
   if (days >= 5 && (!S.lastBackup || Date.now() - S.lastBackup > 14 * 864e5) && (!t2.backup || Date.now() - t2.backup > 7 * 864e5)) {
@@ -878,6 +880,9 @@ function renderWeight() {
   }
   main.innerHTML = `<header class="top"><h1>体重</h1></header>
   <div class="card"><div class="wform"><label><span class="muted small">体重 kg</span><input class="inp" id="wv" type="number" inputmode="decimal" step="0.1" placeholder="比如 79.6" value="${todayW ? todayW.kg : ''}"></label><label><span class="muted small">日期</span><input class="inp" id="wd" type="date" value="${tk}" max="${tk}"></label><button class="btn" id="wsave">记录</button></div>
+  <details class="more-body"${todayW && (todayW.bf || todayW.waist) ? ' open' : ''}><summary class="muted small">更多身体数据（选填）</summary><div class="grid2">
+    <label class="f"><span>体脂率 %</span><input class="inp" id="wbf" type="number" inputmode="decimal" step="0.1" value="${todayW && todayW.bf ? todayW.bf : ''}"></label>
+    <label class="f"><span>腰围 cm</span><input class="inp" id="wwa" type="number" inputmode="decimal" step="0.1" value="${todayW && todayW.waist ? todayW.waist : ''}"></label></div></details>
   <div class="muted small" style="margin-top:6px">建议每天早上起床、上完厕所、吃东西前称。每天会有水分波动，看趋势线就好。</div></div>
   <div class="card"><h2>趋势</h2>${ws.length ? `<svg class="chart" id="ch"></svg><div class="legend"><span><i style="background:var(--sub);height:6px;width:6px;border-radius:50%"></i>每日体重</span><span><i style="background:var(--brand)"></i>7 天平均</span>${p.goalWeight ? '<span><i style="background:var(--accent)"></i>目标</span>' : ''}</div>` : '<div class="empty">记两三天以后这里会出现趋势图</div>'}</div>
   <div class="card"><div class="stats">
@@ -886,11 +891,13 @@ function renderWeight() {
     <div class="stat"><span>最近每周变化</span><b class="num">${perWeek != null ? (perWeek > 0 ? '+' : '') + (Math.round(perWeek * 100) / 100) + ' kg' : '—'}</b></div>
     <div class="stat"><span>目标 ${p.goalWeight ? r1(p.goalWeight) + ' kg' : ''}</span><b style="font-size:15px;line-height:1.3;display:block">${eta ? '预计 ' + eta : (p.goalWeight && trend ? '还差 ' + r1(Math.max(0, trend - p.goalWeight)) + ' kg' : '—')}</b></div>
   </div></div>
-  <div class="card"><h2>记录</h2><div class="wlist">${ws.slice().reverse().slice(0, 60).map(w => `<div class="w"><span class="grow">${w.d.replace(/-/g, '/')}</span><b class="num">${r1(w.kg)} kg</b><button class="iconbtn" data-wd="${w.d}" aria-label="删除">✕</button></div>`).join('') || '<div class="empty">还没有记录</div>'}</div></div>`;
+  <div class="card"><h2>记录</h2><div class="wlist">${ws.slice().reverse().slice(0, 60).map(w => `<div class="w"><span class="grow">${w.d.replace(/-/g, '/')}</span><span class="muted small num">${[w.bf ? '体脂 ' + w.bf + '%' : '', w.waist ? '腰 ' + w.waist : ''].filter(Boolean).join(' · ')}</span><b class="num">${r1(w.kg)} kg</b><button class="iconbtn" data-wd="${w.d}" aria-label="删除">✕</button></div>`).join('') || '<div class="empty">还没有记录</div>'}</div></div>`;
   $('#wsave').onclick = () => {
     const v = num($('#wv').value), d = $('#wd').value || tk;
     if (!(v > 20 && v < 400)) return toast('请填正确的体重');
-    S.weights = S.weights.filter(w => w.d !== d); S.weights.push({ d, kg: v });
+    const rec = { d, kg: v }, bf = num($('#wbf').value), wa = num($('#wwa').value);
+    if (bf > 2 && bf < 70) rec.bf = bf; if (wa > 30 && wa < 250) rec.waist = wa;
+    S.weights = S.weights.filter(w => w.d !== d); S.weights.push(rec);
     save(); render(); toast('已记录，每日预算已按新体重更新');
   };
   main.querySelectorAll('[data-wd]').forEach(b => b.onclick = () => confirmBox('删除 ' + b.dataset.wd + ' 的体重记录？', '删除', () => { S.weights = S.weights.filter(w => w.d !== b.dataset.wd); save(); render(); }));
@@ -1004,6 +1011,7 @@ function renderSetup() {
   main.innerHTML = `<header class="top"><h1>先设置一下</h1></header>
   <div class="card"><div class="muted" style="margin-bottom:8px">填好这些，就能算出你每天该吃多少。之后随时可以在"我的"里改。</div><div id="pf">${profileForm(p)}</div>
   <button class="btn block" id="go" style="margin-top:6px">开始使用</button></div>
+  ${!isStandalone() && /iphone|ipad|ipod/i.test(navigator.userAgent) ? `<div class="card tip" style="padding-right:16px"><b>建议先装到主屏幕再开始</b><div class="muted small">iPhone 上，Safari 里的数据和主屏幕图标里的数据是分开存的。先点 Safari 底部"分享"→"添加到主屏幕"，再从图标打开来设置，记录就不会分成两份。</div></div>` : ''}
   <div class="card"><div class="muted small">已经有备份？<label style="color:var(--brand);text-decoration:underline">从备份文件恢复<input type="file" accept="application/json,.json" id="imp" class="hidden"></label></div></div>`;
   const ok = bindProfile($('#pf'), p);
   $('#go').onclick = () => {
@@ -1024,6 +1032,7 @@ function renderMe() {
   <div class="card"><h2>高级设置</h2>
     <label class="f"><span>运动消耗加回剩余热量的比例</span><div class="seg" id="eb">${[0, 0.5, 1].map(v => `<button data-eb="${v}" class="${(p.exBack == null ? 0.5 : p.exBack) === v ? 'on' : ''}">${v * 100}%</button>`).join('')}</div></label>
     <div class="muted small">运动消耗通常被高估，加回一半比较稳妥。</div>
+    <label class="f"><span>三大营养分配</span><div class="seg" id="mp">${[['均衡（默认）', 1.8, 25], ['高蛋白', 2.2, 25], ['低碳水', 2.0, 40], ['低脂', 1.8, 20]].map(([n, pp, fp]) => `<button data-pp="${pp}" data-fp="${fp}" class="${(p.proteinPerKg || 1.8) === pp && (p.fatPct || 25) === fp ? 'on' : ''}">${n}</button>`).join('')}</div></label>
     <div class="grid2">
       <label class="f"><span>蛋白质 g / 每公斤体重</span><input class="inp" id="ppk" type="number" inputmode="decimal" step="0.1" value="${p.proteinPerKg || 1.8}"></label>
       <label class="f"><span>脂肪占热量 %</span><input class="inp" id="fp" type="number" inputmode="numeric" value="${p.fatPct || 25}"></label>
@@ -1045,6 +1054,7 @@ function renderMe() {
   };
   let eb = p.exBack == null ? 0.5 : p.exBack;
   main.querySelectorAll('[data-eb]').forEach(b => b.onclick = () => { eb = num(b.dataset.eb); main.querySelectorAll('[data-eb]').forEach(x => x.classList.toggle('on', x === b)); });
+  main.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { $('#ppk').value = b.dataset.pp; $('#fp').value = b.dataset.fp; main.querySelectorAll('[data-pp]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#sv2').onclick = () => {
     S.profile.exBack = eb; S.profile.proteinPerKg = num($('#ppk').value) || 1.8; S.profile.fatPct = num($('#fp').value) || 25; S.profile.waterGoal = num($('#wg').value) || 2000;
     const cb = num($('#cb').value); S.profile.customBudget = cb >= 800 ? cb : null;
