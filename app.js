@@ -153,7 +153,7 @@ function offToFood(p) {
   return {
     id: 'off-' + p.code, source: 'off', barcode: p.code,
     name: p.product_name_en || p.product_name || p.generic_name || ('条码 ' + p.code),
-    nameZh: p.product_name_zh || '', brand: (p.brands || '').split(',')[0].trim(),
+    nameZh: p.product_name_zh || '', brand: (Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).replace(/^[a-z]{2}:/, '').trim(),
     unit, per100, servings,
   };
 }
@@ -172,12 +172,9 @@ async function offBarcode(code) {
   return f ? { food: f } : { noNutrition: true, name: j.product.product_name };
 }
 async function offSearch(q) {
-  // 先在英国站搜（只含英国在售商品），没结果再搜全球
-  const qs = '/cgi/search.pl?action=process&search_simple=1&json=1&page_size=25&sort_by=unique_scans_n&search_terms=' + encodeURIComponent(q) + '&fields=' + OFF_FIELDS;
-  let j = await offFetch('https://uk.openfoodfacts.org' + qs);
-  let list = (j.products || []).map(offToFood).filter(Boolean);
-  if (!list.length) { j = await offFetch('https://world.openfoodfacts.org' + qs); list = (j.products || []).map(offToFood).filter(Boolean); }
-  return list;
+  // 旧的 search.pl 已经要求登录，改用 Open Food Facts 新的搜索服务
+  const j = await offFetch('https://search.openfoodfacts.org/search?page_size=30&fields=' + OFF_FIELDS + '&q=' + encodeURIComponent(q));
+  return (j.hits || []).map(offToFood).filter(Boolean);
 }
 
 /* ========== 运动 ========== */
